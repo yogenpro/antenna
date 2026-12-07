@@ -1,0 +1,29 @@
+# Python / uv
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# Local caches, exports, and data
+data/
+cache/
+exports/
+calibration/
+*.parquet
+*.duckdb
+*.duckdb.wal
+*.zip
+
+# Secrets (never commit credentials or deployment-local config)
+.env
+.env.*
+b2.json
+providers.json
+config.local.json
+*secret*
+*.pem
+*.key
