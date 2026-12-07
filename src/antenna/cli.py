@@ -65,6 +65,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sync.add_argument("--until-date", default=None, help="Target end date (YYYY-MM-DD)")
     p_sync.add_argument("--max-days", type=int, default=None, help="Maximum trading sessions to process in one invocation")
     p_sync.add_argument("--skip-sec", action="store_true", help="Skip SEC EDGAR sync (prices/actions only)")
+    p_sync.add_argument("--force-refetch-bars", action="store_true", help="Re-fetch Massive bars even if Bronze parquet already exists")
 
     p_rec = sub.add_parser("reconcile", help="Run weekly corporate-action & manifest integrity reconciliation")
     p_rec.add_argument("--lookback-days", type=int, default=14)
@@ -149,6 +150,7 @@ def main(argv: list[str] | None = None) -> int:
                 until_date=args.until_date,
                 max_days=args.max_days,
                 skip_sec=args.skip_sec,
+                force_refetch_bars=args.force_refetch_bars,
                 progress_cb=_log,
             )
             print(json.dumps(res))

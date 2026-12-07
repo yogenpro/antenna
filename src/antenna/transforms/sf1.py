@@ -488,6 +488,7 @@ def parse_companyfacts_to_sf1(
     *,
     min_date: str = "2024-01-01",
     max_date: str | None = None,
+    min_filed_date: str | None = None,
     price_series: pd.Series | None = None,
     lastupdated: date | None = None,
 ) -> pd.DataFrame:
@@ -497,8 +498,11 @@ def parse_companyfacts_to_sf1(
     ----------
     ticker : Canonical Sharadar ticker.
     companyfacts : Parsed JSON from SEC EDGAR companyfacts/CIK*.json.
-    min_date : Keep output rows with `date >= min_date`.
-    max_date : Optional upper bound on `date` (useful for calibration overlap).
+    min_date : Keep output rows with `date >= min_date` (when `min_filed_date` is None).
+    max_date : Optional upper bound on `date` (or filing date when `min_filed_date` is set).
+    min_filed_date : Optional lower bound on initial 10-K/10-Q filing date (`ar_filed_s`).
+        When set (incremental sync mode), emits BOTH `AR*` (`date = filed`) and `MR*`
+        (`date = reportperiod`) for every quarter filed in `[min_filed_date, max_date]`.
     price_series : Optional pd.Series indexed by pd.Timestamp of close prices (unadjusted or
         split-aligned to the filing/report date) for computing price/marketcap/ev/pe/pb/ps.
     """
@@ -507,7 +511,8 @@ def parse_companyfacts_to_sf1(
         return pd.DataFrame(columns=SF1_COLUMNS)
 
     # Pull raw facts with a 2-year warm-up buffer before min_date for TTM & 4Q averages
-    warm_end = (date.fromisoformat(min_date[:10]) - timedelta(days=760)).isoformat()
+    anchor_date = min_filed_date or min_date
+    warm_end = (date.fromisoformat(anchor_date[:10]) - timedelta(days=760)).isoformat()
 
     flow_raw: dict[str, list[dict[str, Any]]] = {}
     for name, tags in FLOW_TAGS.items():
@@ -580,10 +585,16 @@ def parse_companyfacts_to_sf1(
             ar_filed_s, rep_ts, is_fy_q = q_first_filing[q]
             rep_date = rep_ts.date()
             row_date_s = ar_filed_s if mode == "AR" else rep_date.isoformat()
-            if row_date_s < min_date:
-                continue
-            if max_date and row_date_s > max_date:
-                continue
+            if min_filed_date is not None:
+                if ar_filed_s < min_filed_date:
+                    continue
+                if max_date and ar_filed_s > max_date:
+                    continue
+            else:
+                if row_date_s < min_date:
+                    continue
+                if max_date and row_date_s > max_date:
+                    continue
 
             if mode == "AR":
                 f_q: dict[str, dict[pd.Period, tuple[pd.Timestamp, float, str]]] = {}
@@ -791,7 +802,17 @@ def parse_companyfacts_to_sf1(
                     return float(sum(_f_q[name][qq][1] for qq in qs))
                 return np.nan
 
-            dims_to_emit = ["Q", "T"] + (["Y"] if is_fy_q or q in f_fy["revenue"] or q in f_fy["netinc"] else [])
+            has_ttm = (
+                q in f_fy["revenue"]
+                or q in f_fy["netinc"]
+                or all((q - i) in f_q["revenue"] for i in range(4))
+                or all((q - i) in f_q["netinc"] for i in range(4))
+            )
+            dims_to_emit = (
+                ["Q"]
+                + (["T"] if has_ttm else [])
+                + (["Y"] if is_fy_q or q in f_fy["revenue"] or q in f_fy["netinc"] else [])
+            )
 
             for suf in dims_to_emit:
                 dim = f"{mode}{suf}"

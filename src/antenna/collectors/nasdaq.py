@@ -8,7 +8,6 @@ Both endpoints are completely free and require no API keys:
 
 from __future__ import annotations
 
-import time
 from datetime import date
 from typing import Any
 
@@ -127,6 +126,8 @@ class NasdaqClient:
             follow_redirects=True,
             transport=transport,
         )
+        self._div_consecutive_errors = 0
+        self._div_circuit_open = False
 
     def close(self) -> None:
         self._client.close()
@@ -152,25 +153,32 @@ class NasdaqClient:
         return df.drop_duplicates("ticker", keep="first").sort_values("ticker").reset_index(drop=True)
 
     def fetch_dividends(self, ticker: str, *, is_etf: bool = True) -> dict[str, float]:
-        """Cross-check recent cash dividends for one symbol via Nasdaq public quote API."""
+        """Best-effort cross-check of cash dividends via Nasdaq public quote API.
+
+        Uses a short 5s timeout and trips an in-session circuit breaker after 2 consecutive
+        transport/timeout failures (e.g. Akamai bot tarpit) so sync never stalls.
+        """
+        if self._div_circuit_open:
+            return {}
         sym = ticker.strip().upper().replace(".", "-")
         asset_class = "etf" if is_etf else "stocks"
         url = f"https://api.nasdaq.com/api/quote/{sym}/dividends?assetclass={asset_class}"
-        for attempt in range(3):
-            try:
-                resp = self._client.get(url, headers=self._headers)
-                if resp.status_code == 200:
-                    payload = resp.json()
-                    return _parse_nasdaq_div_payload(payload)
-                if resp.status_code in (429, 500, 502, 503, 504):
-                    time.sleep(1.0 * (2**attempt))
-                    continue
-                return {}
-            except (httpx.HTTPError, ValueError):
-                if attempt == 2:
-                    return {}
-                time.sleep(1.0 * (2**attempt))
-        return {}
+        try:
+            resp = self._client.get(url, headers=self._headers, timeout=5.0)
+            if resp.status_code == 200:
+                self._div_consecutive_errors = 0
+                payload = resp.json()
+                return _parse_nasdaq_div_payload(payload)
+            if resp.status_code in (403, 429, 500, 502, 503, 504):
+                self._div_consecutive_errors += 1
+                if self._div_consecutive_errors >= 2:
+                    self._div_circuit_open = True
+            return {}
+        except (httpx.HTTPError, ValueError):
+            self._div_consecutive_errors += 1
+            if self._div_consecutive_errors >= 2:
+                self._div_circuit_open = True
+            return {}
 
 
 def _parse_nasdaq_div_payload(payload: dict[str, Any] | None) -> dict[str, float]:

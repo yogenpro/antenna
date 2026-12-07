@@ -151,7 +151,8 @@ def normalize_alpaca_actions(raw_ca: dict[str, list[dict[str, Any]]]) -> list[di
                 }
             )
 
-    # 3. Stock dividends -> split ratio (1 + rate)
+    # 3. Stock dividends -> split ratio (Alpaca `rate` is already total multiplier e.g. 1.05;
+    #    handle fractional <= 1.0 rates defensively as 1 + rate)
     for r in raw_ca.get("stock_dividends") or []:
         t = _norm_ticker(r.get("symbol"))
         d = str(r.get("ex_date") or r.get("process_date") or "")[:10]
@@ -159,7 +160,8 @@ def normalize_alpaca_actions(raw_ca: dict[str, list[dict[str, Any]]]) -> list[di
         if not t or not d or rate is None:
             continue
         try:
-            ratio = 1.0 + float(rate)
+            rv = float(rate)
+            ratio = rv if rv > 1.0 else (1.0 + rv)
         except (TypeError, ValueError):
             continue
         if np.isfinite(ratio) and ratio > 1.0 + 1e-6:
@@ -520,6 +522,8 @@ def detect_price_anomalies(
     *,
     drop_threshold: float = -0.35,
     jump_threshold: float = 0.80,
+    etf_tickers: set[str] | None = None,
+    etf_drop_threshold: float = -0.22,
     min_price: float = 2.0,
 ) -> list[dict[str, Any]]:
     """Flag unexplained overnight unadjusted jumps/drops (missed splits or special dividends)."""
@@ -540,10 +544,13 @@ def detect_price_anomalies(
     if joined.empty:
         return []
     joined["ret"] = joined["close_unadj"] / joined["prev_close"] - 1.0
-    flagged = joined[
-        ((joined["ret"] <= drop_threshold) | (joined["ret"] >= jump_threshold))
-        & (~joined["ticker"].isin(explained))
-    ]
+    is_etf = joined["ticker"].isin(etf_tickers) if etf_tickers else pd.Series(False, index=joined.index)
+    move_flag = (
+        (joined["ret"] <= drop_threshold)
+        | (joined["ret"] >= jump_threshold)
+        | (is_etf & (joined["ret"] <= etf_drop_threshold))
+    )
+    flagged = joined[move_flag & (~joined["ticker"].isin(explained))]
     out: list[dict[str, Any]] = []
     for row in flagged.itertuples(index=False):
         out.append(

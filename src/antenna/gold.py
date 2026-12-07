@@ -333,7 +333,7 @@ class AntennaGoldReader:
             glob_b = _q(self.base_dir / "fundamentals" / "year=*.parquet")
             parts.append(
                 f"""
-                SELECT {_sf1_select('b', 'f')}
+                SELECT {_sf1_select('b', 'f')}, 0 AS _src_prio
                 FROM read_parquet('{glob_b}') b
                 LEFT JOIN _cutoff_factors f ON b.ticker = f.ticker
                 WHERE b.date <= DATE '{self.cutoff}'
@@ -343,15 +343,27 @@ class AntennaGoldReader:
             glob_s = _q(self.silver_dir / "fundamentals" / "year=*.parquet")
             parts.append(
                 f"""
-                SELECT {_sf1_select('s', 'f')}
+                SELECT {_sf1_select('s', 'f')}, 1 AS _src_prio
                 FROM read_parquet('{glob_s}') s
                 LEFT JOIN _adj_factors f
                     ON s.ticker = f.ticker AND s.date >= f.valid_from AND s.date <= f.valid_to
-                WHERE s.date > DATE '{self.cutoff}'
+                WHERE (s.dimension LIKE 'AR%' AND s.date > DATE '{self.cutoff}')
+                   OR s.dimension LIKE 'MR%'
                 """
             )
         if parts:
-            self.con.execute("CREATE OR REPLACE VIEW fundamentals AS " + " UNION ALL ".join(parts))
+            union_sql = " UNION ALL ".join(parts)
+            self.con.execute(
+                f"""
+                CREATE OR REPLACE VIEW fundamentals AS
+                SELECT * EXCLUDE (_src_prio)
+                FROM ({union_sql}) u
+                QUALIFY ROW_NUMBER() OVER (
+                    PARTITION BY ticker, dimension, date, reportperiod
+                    ORDER BY _src_prio DESC
+                ) = 1
+                """
+            )
 
     def query(self, sql: str):
         return self.con.execute(sql).df()

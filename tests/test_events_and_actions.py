@@ -56,6 +56,7 @@ def test_actions_reconciliation_precedence_and_same_day_div_sum() -> None:
     ]
     alpaca_ca = {
         "forward_splits": [{"symbol": "SNDK", "ex_date": "2026-11-20", "old_rate": 1, "new_rate": 8}],
+        "stock_dividends": [{"symbol": "SCCO", "ex_date": "2026-11-03", "rate": 1.0106, "additional_rate": 0.0106}],
         "cash_dividends": [{"symbol": "PDBC", "ex_date": "2026-12-03", "rate": 4.00}],
         "cash_mergers": [{"acquiree_symbol": "OLDM", "acquirer_symbol": "BIGC", "effective_date": "2026-11-15", "rate": 42.5}],
     }
@@ -65,6 +66,10 @@ def test_actions_reconciliation_precedence_and_same_day_div_sum() -> None:
     assert len(pdbc) == 1
     assert float(pdbc["value_unadj"].iloc[0]) == pytest.approx(4.48)
     assert pdbc["source"].iloc[0] == "massive"
+    # Alpaca stock_dividends.rate (1.0106) is total multiplier, NOT 1 + 1.0106!
+    scco = df[(df["ticker"] == "SCCO") & (df["action"] == "split")]
+    assert len(scco) == 1
+    assert float(scco["value_unadj"].iloc[0]) == pytest.approx(1.0106)
     # Massive (4.48) vs Alpaca (4.00) differs by >3% -> discrepancy recorded!
     assert any(d["kind"] == "dividend_mismatch" and d["ticker"] == "PDBC" for d in rec.discrepancies)
     # Cash merger captured cleanly from Alpaca
