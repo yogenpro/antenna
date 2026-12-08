@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "service": "antenna",
+  "autonomy_mode": "pr-only",
+  "max_files": 4,
+  "max_file_bytes": 131072,
+  "max_proposal_bytes": 262144,
+  "allowed_paths": [
+    "src/antenna/collectors/*.py",
+    "src/antenna/transforms/daily.py",
+    "src/antenna/transforms/events.py",
+    "src/antenna/transforms/tickers.py",
+    "src/antenna/transforms/adjustments.py",
+    "src/antenna/calendar_utils.py",
+    "tests/test_*.py"
+  ],
+  "forbidden_paths": [
+    "src/antenna/storage.py",
+    "src/antenna/gold.py",
+    "src/antenna/config.py",
+    "src/antenna/incident.py",
+    "src/antenna/base_seed.py",
+    "src/antenna/transforms/actions.py",
+    "src/antenna/transforms/sf1.py",
+    ".github/**",
+    "Dockerfile*",
+    "pyproject.toml",
+    "uv.lock"
+  ],
+  "require_new_test_patterns": [
+    "tests/test_*.py"
+  ],
+  "non_code_error_patterns": [
+    {
+      "name": "config_or_secret_error",
+      "pattern": "(?i)(config_error|ConfigError|Secret file not found|world permissions|Placeholder value)",
+      "reason": "Host configuration or secret-file issue requires human operator action."
+    },
+    {
+      "name": "provider_auth_or_quota",
+      "pattern": "(?i)(HTTP 401|HTTP 403|Unauthorized|Forbidden|Invalid API key|rate limit|HTTP 429|Too Many Requests)",
+      "reason": "Upstream provider authentication, permissions, or rate-limit quota issue."
+    },
+    {
+      "name": "upstream_or_network_outage",
+      "pattern": "(?i)(HTTP 50[0234]|ReadTimeout|ConnectTimeout|ConnectError|Name or service not known|Temporary failure in name resolution|ConnectionResetError|No space left on device|Free space .* below floor)",
+      "reason": "Transient upstream outage, DNS/network disruption, or host disk-space floor hit."
+    }
+  ],
+  "verify_workflow": "ci.yml",
+  "verify_required_jobs": [
+    "test",
+    "docker-smoke"
+  ],
+  "deploy_adapter": "host-pull",
+  "cooldown_hours": 12,
+  "max_attempts_per_fingerprint": 1,
+  "prefer_distinct_reviewer_provider": true,
+  "repair_chain": [
+    "agy_remote",
+    "deepseek:deepseek-reasoner"
+  ],
+  "review_chain": [
+    "deepseek:deepseek-reasoner",
+    "agy_remote"
+  ]
+}

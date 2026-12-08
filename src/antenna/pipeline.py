@@ -28,6 +28,7 @@ from antenna.config import (
     load_b2_credentials,
     load_provider_credentials,
 )
+from antenna.incident import ReadOnlyDryRunStore
 from antenna.storage import (
     EphemeralCache,
     ObjectStore,
@@ -271,11 +272,17 @@ def sync_daily(
     max_days: int | None = None,
     skip_sec: bool = False,
     force_refetch_bars: bool = False,
+    dry_run: bool = False,
+    replay_days: int = 0,
     progress_cb=None,
 ) -> dict[str, Any]:
     """Run incremental daily (or multi-day catch-up) sync from last watermark through target session."""
     if store is None:
         store = S3ObjectStore(cfg, load_b2_credentials(cfg.b2_credentials_file))
+    dry_store: ReadOnlyDryRunStore | None = None
+    if dry_run:
+        dry_store = ReadOnlyDryRunStore(store)
+        store = dry_store
     if cache is None:
         cache = EphemeralCache(
             cfg.cache_dir,
@@ -292,13 +299,19 @@ def sync_daily(
         else (until_date or latest_completed_session())
     )
     missing_days = trading_days_between(last_done + timedelta(days=1), target_end)
+    if dry_run and not missing_days and replay_days > 0:
+        cutoff = date.fromisoformat(cfg.base_cutoff_date)
+        lookback_start = max(cutoff + timedelta(days=1), last_done - timedelta(days=max(14, replay_days * 4)))
+        candidates = trading_days_between(lookback_start, last_done)
+        missing_days = candidates[-replay_days:]
     if max_days is not None and len(missing_days) > max_days:
         missing_days = missing_days[:max_days]
 
     if not missing_days:
         return {
             "event": "antenna_sync",
-            "status": "up_to_date",
+            "status": "dry_run_up_to_date" if dry_run else "up_to_date",
+            "dry_run": dry_run,
             "last_completed_date": last_done.isoformat(),
             "target_date": target_end.isoformat(),
             "days_processed": 0,
@@ -765,7 +778,8 @@ def sync_daily(
         # 10. Commit atomic manifest.json LAST
         stats = {
             "event": "antenna_sync",
-            "status": "ok",
+            "status": "dry_run_ok" if dry_run else "ok",
+            "dry_run": dry_run,
             "dates_processed": [d.isoformat() for d in missing_days],
             "days_processed": len(missing_days),
             "bronze_bars_reused": bronze_bars_reused,
@@ -781,6 +795,8 @@ def sync_daily(
             "cache_evicted": cache.enforce_budget(),
             "completed_at": utc_iso(),
         }
+        if dry_store is not None:
+            stats["dry_run_writes"] = len(dry_store.recorded_writes)
         manifest["last_completed_date"] = missing_days[-1].isoformat()
         manifest["updated_at"] = utc_iso()
         manifest["last_run_stats"] = stats

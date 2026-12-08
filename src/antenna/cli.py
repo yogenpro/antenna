@@ -6,6 +6,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 from antenna import __version__
 from antenna.base_seed import convert_sharadar_snapshot, upload_base_snapshot
@@ -25,8 +26,27 @@ from antenna.config import (
     load_provider_credentials,
 )
 from antenna.gold import ALL_GOLD_TABLES, AntennaGoldReader, pull_mirror
+from antenna.incident import build_incident_report, upload_incident_best_effort
 from antenna.pipeline import MANIFEST_KEY, reconcile_weekly, sync_daily, verify_environment
 from antenna.storage import S3ObjectStore
+
+
+def _collect_known_secrets(cfg: Any) -> list[str]:
+    """Best-effort collect loaded credential strings so error logs/incidents never leak them."""
+    secrets: list[str] = []
+    if cfg is None:
+        return secrets
+    try:
+        b2 = load_b2_credentials(cfg.b2_credentials_file)
+        secrets.extend([b2.application_key_id, b2.application_key])
+    except Exception:
+        pass
+    try:
+        prov = load_provider_credentials(cfg.providers_credentials_file)
+        secrets.extend([prov.massive_api_key, prov.alpaca_api_key_id, prov.alpaca_api_secret_key])
+    except Exception:
+        pass
+    return secrets
 
 
 def _log(msg: str) -> None:
@@ -66,6 +86,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_sync.add_argument("--max-days", type=int, default=None, help="Maximum trading sessions to process in one invocation")
     p_sync.add_argument("--skip-sec", action="store_true", help="Skip SEC EDGAR sync (prices/actions only)")
     p_sync.add_argument("--force-refetch-bars", action="store_true", help="Re-fetch Massive bars even if Bronze parquet already exists")
+    p_sync.add_argument("--dry-run", action="store_true", help="Exercise pipeline read-only without writing any objects to B2")
+    p_sync.add_argument(
+        "--replay-days",
+        type=int,
+        default=0,
+        help="With --dry-run, replay the latest N completed trading sessions when already up to date",
+    )
 
     p_rec = sub.add_parser("reconcile", help="Run weekly corporate-action & manifest integrity reconciliation")
     p_rec.add_argument("--lookback-days", type=int, default=14)
@@ -90,6 +117,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    cfg = None
     try:
         cfg = load_config(args.config, cache_dir_override=args.cache_dir)
 
@@ -151,6 +179,8 @@ def main(argv: list[str] | None = None) -> int:
                 max_days=args.max_days,
                 skip_sec=args.skip_sec,
                 force_refetch_bars=args.force_refetch_bars,
+                dry_run=args.dry_run,
+                replay_days=args.replay_days,
                 progress_cb=_log,
             )
             print(json.dumps(res))
@@ -201,10 +231,32 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"status": "config_error", "error": str(exc)}), file=sys.stderr)
         return 2
     except Exception as exc:
-        print(
-            json.dumps({"status": "error", "error_type": type(exc).__name__, "error": str(exc)}),
-            file=sys.stderr,
+        secrets = _collect_known_secrets(cfg)
+        report = build_incident_report(
+            command=str(getattr(args, "command", "unknown")),
+            exc=exc,
+            version=__version__,
+            extra_secrets=secrets,
         )
+        incident_key = None
+        if (
+            cfg is not None
+            and args.command in ("sync", "reconcile")
+            and not getattr(args, "dry_run", False)
+        ):
+            incident_key = upload_incident_best_effort(cfg, report)
+        err_payload: dict[str, Any] = {
+            "event": "antenna_error",
+            "status": "error",
+            "command": args.command,
+            "error_type": report["error_type"],
+            "error": report["error"],
+            "fingerprint": report["fingerprint"],
+            "incident_id": report["incident_id"],
+        }
+        if incident_key:
+            err_payload["incident_key"] = incident_key
+        print(json.dumps(err_payload), file=sys.stderr)
         return 1
     return 0
 
