@@ -4,6 +4,20 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      recovery_head_sha:
+        description: Optional recovery candidate SHA (set by self-heal controller)
+        required: false
+        type: string
+      recovery_incident_id:
+        description: Optional recovery incident ID
+        required: false
+        type: string
+      recovery_workflow_run_id:
+        description: Optional recovery workflow run ID
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -12,8 +26,10 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5
         with:
           enable-cache: true
       - name: Install dependencies
@@ -27,7 +43,9 @@ jobs:
     runs-on: ubuntu-latest
     needs: test
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
       - name: Build linux/amd64 container
         run: docker build --platform linux/amd64 -t antenna:ci .
       - name: Smoke test hardened non-root read-only no-network container
