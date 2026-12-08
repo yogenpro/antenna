@@ -8,6 +8,7 @@ Both endpoints are completely free and require no API keys:
 
 from __future__ import annotations
 
+import math
 from datetime import date
 from typing import Any
 
@@ -181,21 +182,39 @@ class NasdaqClient:
             return {}
 
 
-def _parse_nasdaq_div_payload(payload: dict[str, Any] | None) -> dict[str, float]:
-    if not payload or not payload.get("data"):
+def _parse_nasdaq_div_payload(payload: Any) -> dict[str, float]:
+    if not isinstance(payload, dict):
         return {}
-    data = payload["data"]
-    rows = (data.get("dividends") or {}).get("rows") or []
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return {}
+    dividends = data.get("dividends")
+    if not isinstance(dividends, dict):
+        return {}
+    rows = dividends.get("rows")
+    if not isinstance(rows, list):
+        return {}
     out: dict[str, float] = {}
     for row in rows:
-        ex_s = row.get("exOrEffDate", "")
-        amt_s = str(row.get("amount", "")).replace("$", "").strip()
-        if not ex_s or ex_s == "N/A" or not amt_s:
+        if not isinstance(row, dict):
+            continue
+        ex_raw = row.get("exOrEffDate")
+        if not isinstance(ex_raw, str):
+            continue
+        ex_s = ex_raw.strip()
+        amt_raw = row.get("amount")
+        if amt_raw is None or isinstance(amt_raw, bool):
+            continue
+        amt_s = str(amt_raw).replace("$", "").strip()
+        if not ex_s or ex_s.upper() == "N/A" or not amt_s:
             continue
         try:
-            dt = pd.to_datetime(ex_s).strftime("%Y-%m-%d")
+            dt_val = pd.to_datetime(ex_s)
+            if pd.isna(dt_val):
+                continue
+            dt = dt_val.strftime("%Y-%m-%d")
             amt = float(amt_s)
-            if amt > 0:
+            if math.isfinite(amt) and amt > 0:
                 out[dt] = out.get(dt, 0.0) + amt
         except (ValueError, TypeError):
             continue
