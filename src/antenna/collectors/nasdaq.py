@@ -181,15 +181,32 @@ class NasdaqClient:
             return {}
 
 
-def _parse_nasdaq_div_payload(payload: dict[str, Any] | None) -> dict[str, float]:
-    if not payload or not payload.get("data"):
+def _parse_nasdaq_div_payload(payload: Any) -> dict[str, float]:
+    """Parse a Nasdaq quote/dividends JSON payload into ``{ex_date: total_amount}``.
+
+    The public endpoint is undocumented and, for symbols without dividend history, may
+    return non-dict shapes at any level, e.g. ``{"data": {"dividends": []}}``,
+    ``{"data": "N/A"}`` or ``{"data": {"dividends": {"rows": "N/A"}}}``. Every level
+    is therefore validated so a malformed payload degrades to ``{}`` instead of raising,
+    keeping this cross-verifier best-effort and non-fatal for the sync.
+    """
+    if not isinstance(payload, dict):
         return {}
-    data = payload["data"]
-    rows = (data.get("dividends") or {}).get("rows") or []
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return {}
+    dividends = data.get("dividends")
+    if not isinstance(dividends, dict):
+        return {}
+    rows = dividends.get("rows")
+    if not isinstance(rows, list):
+        return {}
     out: dict[str, float] = {}
     for row in rows:
-        ex_s = row.get("exOrEffDate", "")
-        amt_s = str(row.get("amount", "")).replace("$", "").strip()
+        if not isinstance(row, dict):
+            continue
+        ex_s = str(row.get("exOrEffDate") or "").strip()
+        amt_s = str(row.get("amount") or "").replace("$", "").strip()
         if not ex_s or ex_s == "N/A" or not amt_s:
             continue
         try:
