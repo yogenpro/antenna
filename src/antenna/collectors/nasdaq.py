@@ -157,6 +157,9 @@ class NasdaqClient:
 
         Uses a short 5s timeout and trips an in-session circuit breaker after 2 consecutive
         transport/timeout failures (e.g. Akamai bot tarpit) so sync never stalls.
+
+        Always returns ``{ISO ex-date: summed cash amount}``; any non-200 response or any
+        unexpected/undecodable payload shape degrades to an empty mapping instead of raising.
         """
         if self._div_circuit_open:
             return {}
@@ -174,29 +177,45 @@ class NasdaqClient:
                 if self._div_consecutive_errors >= 2:
                     self._div_circuit_open = True
             return {}
-        except (httpx.HTTPError, ValueError):
+        except (httpx.HTTPError, ValueError, TypeError):
             self._div_consecutive_errors += 1
             if self._div_consecutive_errors >= 2:
                 self._div_circuit_open = True
             return {}
 
 
-def _parse_nasdaq_div_payload(payload: dict[str, Any] | None) -> dict[str, float]:
-    if not payload or not payload.get("data"):
+def _nasdaq_mapping(value: Any) -> dict[str, Any]:
+    """Narrow an untrusted JSON value to a mapping, else an empty mapping."""
+    return value if isinstance(value, dict) else {}
+
+
+def _parse_nasdaq_div_payload(payload: Any) -> dict[str, float]:
+    """Parse api.nasdaq.com dividend JSON into ``{ISO ex-date: summed cash amount}``.
+
+    The public quote endpoint is inconsistent for symbols without dividend history and may
+    answer with ``{"data": "N/A"}``, ``{"data": {"dividends": []}}``,
+    ``{"data": {"dividends": {"rows": "N/A"}}}``, a bare list, or plain ``null``.
+    Every level is therefore type-checked so malformed payloads degrade to ``{}`` (never raise).
+    """
+    data = _nasdaq_mapping(_nasdaq_mapping(payload).get("data"))
+    raw_rows = _nasdaq_mapping(data.get("dividends")).get("rows")
+    if isinstance(raw_rows, dict):
+        raw_rows = [raw_rows]
+    if not isinstance(raw_rows, list):
         return {}
-    data = payload["data"]
-    rows = (data.get("dividends") or {}).get("rows") or []
     out: dict[str, float] = {}
-    for row in rows:
-        ex_s = row.get("exOrEffDate", "")
-        amt_s = str(row.get("amount", "")).replace("$", "").strip()
-        if not ex_s or ex_s == "N/A" or not amt_s:
+    for row in raw_rows:
+        if not isinstance(row, dict):
+            continue
+        ex_s = row.get("exOrEffDate") or ""
+        amt_s = str(row.get("amount") or "").replace("$", "").strip()
+        if not ex_s or ex_s == "N/A" or not amt_s or amt_s == "N/A":
             continue
         try:
             dt = pd.to_datetime(ex_s).strftime("%Y-%m-%d")
             amt = float(amt_s)
-            if amt > 0:
-                out[dt] = out.get(dt, 0.0) + amt
         except (ValueError, TypeError):
             continue
+        if amt > 0:
+            out[dt] = out.get(dt, 0.0) + amt
     return out
