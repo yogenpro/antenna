@@ -16,7 +16,7 @@ permissions:
 jobs:
   heal:
     if: vars.ENABLE_SELF_HEALING == 'true'
-    uses: yogenpro/self-heal/.github/workflows/heal.yml@f98c405a68858e06428a0fa12ef31acdc9de4fb1
+    uses: yogenpro/self-heal/.github/workflows/heal.yml@5c48a611a5c9127847fd7068c87ec5015b0391c1
     permissions:
       contents: write
       pull-requests: write
@@ -24,7 +24,7 @@ jobs:
       issues: write
       statuses: write
     with:
-      engine_ref: f98c405a68858e06428a0fa12ef31acdc9de4fb1
+      engine_ref: 5c48a611a5c9127847fd7068c87ec5015b0391c1
       policy_path: .github/self-heal/policy.json
       incident_json: ${{ github.event_name == 'repository_dispatch' && toJSON(github.event.client_payload) || inputs.incident_json }}
       repair_prompt_path: .github/self-heal/repair.md
