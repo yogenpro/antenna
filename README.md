@@ -41,3 +41,7 @@ uv run antenna export --mirror /path/to/local/mirror --out /path/to/export --for
 ## Container Runtime
 
 Designed for rootless read-only execution (`65532:65532`, `--read-only`, `--cap-drop ALL`, `--security-opt no-new-privileges:true`, zero listening ports). Local `/data` is strictly an ephemeral cache with bounded disk budget and host free-space floor; wiping `/data` rehydrates cleanly from object storage on the next run.
+
+## Publishing
+
+Pushing a `vX.Y.Z` tag triggers `.github/workflows/publish.yml`, which runs ruff and pytest, publishes the `linux/amd64` container image to `ghcr.io/yogenpro/antenna`, and signs the digest with keyless Cosign OIDC. Once publication succeeds, an isolated `release` job (scoped to `contents: write` only) automatically creates the matching GitHub Release with generated notes and the immutable image digest without overwriting pre-existing releases or demoting a newer `Latest` release.
